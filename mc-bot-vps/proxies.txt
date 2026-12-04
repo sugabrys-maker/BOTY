@@ -1,0 +1,4 @@
+# Format: ip:port lub ip:port:login:haslo
+# Przykład:
+# 123.45.67.89:1080
+# 123.45.67.90:1080:mojLogin:mojeHaslo
