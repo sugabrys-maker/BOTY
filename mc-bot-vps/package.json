@@ -1,16 +1,7 @@
-{
-  "name": "mc-vps-bot-controller",
-  "version": "1.0.0",
-  "description": "Discord bot + Mineflayer SOCKS5 bot controller + WebSocket server for Minecraft 1.21.4",
-  "main": "index.js",
-  "scripts": {
-    "start": "node index.js"
-  },
   "dependencies": {
     "discord.js": "^14.17.3",
     "dotenv": "^16.4.7",
     "mineflayer": "^4.23.0",
-    "socks": "^2.8.4",
     "ws": "^8.18.0"
   }
 }

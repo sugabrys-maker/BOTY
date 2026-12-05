@@ -1,6 +1,4 @@
 require('dotenv').config();
-const fs = require('fs');
-const path = require('path');
 const http = require('http');
 const {
   Client,
@@ -11,7 +9,6 @@ const {
 } = require('discord.js');
 const WebSocket = require('ws');
 const mineflayer = require('mineflayer');
-const { SocksClient } = require('socks');
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
@@ -24,39 +21,8 @@ if (!DISCORD_TOKEN || !CLIENT_ID || !WS_AUTH_TOKEN) {
   process.exit(1);
 }
 
-const PROXIES_PATH = path.join(__dirname, 'proxies.txt');
 const sessionsByOwner = new Map();
 const clientServerByNick = new Map();
-  if (!fs.existsSync(PROXIES_PATH)) {
-    return [];
-  }
-  const raw = fs.readFileSync(PROXIES_PATH, 'utf8');
-  const lines = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !l.startsWith('#'));
-
-  const proxies = [];
-  for (const line of lines) {
-    const parts = line.split(':');
-    if (parts.length === 2) {
-      const [host, portStr] = parts;
-      const port = Number(portStr);
-      if (host && Number.isInteger(port) && port > 0 && port <= 65535) {
-        proxies.push({ host, port, userId: undefined, password: undefined, raw: line });
-      }
-    } else if (parts.length >= 4) {
-      const host = parts[0];
-      const port = Number(parts[1]);
-      const userId = parts[2];
-      const password = parts.slice(3).join(':');
-      if (host && Number.isInteger(port) && port > 0 && port <= 65535) {
-        proxies.push({ host, port, userId, password, raw: line });
-      }
-    }
-  }
-  return proxies;
-}
 
 function parseServerAddress(input) {
   const trimmed = input.trim();
@@ -87,14 +53,23 @@ function stopSession(ownerNickLower) {
   return count;
 }
 
-function generateBotName(ownerNick, index) {
-  const cleanBase = ownerNick.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 10) || 'Bot';
-  const suffix = `_${index + 1}_${Math.floor(100 + Math.random() * 900)}`;
-  return `${cleanBase}${suffix}`.slice(0, 16);
+function generateBotName(ownerNick, index, usedNames) {
+  const cleanBase = ownerNick.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 9) || 'Bot';
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const rand = Math.floor(100 + Math.random() * 900);
+    const candidate = `${cleanBase}_${index + 1}_${rand}`.slice(0, 16);
+    if (!usedNames.has(candidate.toLowerCase())) {
+      usedNames.add(candidate.toLowerCase());
+      return candidate;
+    }
+  }
+  const fallback = `Bot_${index + 1}_${Date.now().toString().slice(-4)}`.slice(0, 16);
+  usedNames.add(fallback.toLowerCase());
+  return fallback;
 }
 
-function createMineflayerBot({ username, host, port, proxy }) {
-  const botOptions = {
+function createMineflayerBot({ username, host, port }) {
+  const bot = mineflayer.createBot({
     host,
     port,
     username,
@@ -102,35 +77,7 @@ function createMineflayerBot({ username, host, port, proxy }) {
     auth: 'offline',
     skipValidation: true,
     hideErrors: false
-  };
-
-  if (proxy) {
-    botOptions.connect = (client) => {
-      SocksClient.createConnection({
-        proxy: {
-          host: proxy.host,
-          port: proxy.port,
-          type: 5,
-          userId: proxy.userId,
-          password: proxy.password
-        },
-        command: 'connect',
-        destination: {
-          host,
-          port
-        }
-      })
-        .then((info) => {
-          client.setSocket(info.socket);
-          client.emit('connect');
-        })
-        .catch((err) => {
-          client.emit('error', new Error(`SOCKS5 error (${proxy.raw}): ${err.message}`));
-        });
-    };
-  }
-
-  const bot = mineflayer.createBot(botOptions);
+  });
 
   bot.on('error', (err) => {
     console.warn(`[Bot ${username}] Błąd: ${err.message}`);
@@ -369,26 +316,17 @@ discordClient.on('interactionCreate', async (interaction) => {
   stopSession(ownerNickLower);
 
   const { host, port } = parseServerAddress(serwerRaw);
-  const proxies = loadProxies();
-
-  if (proxies.length === 0) {
-    await interaction.editReply(
-      'Brak poprawnych proxy SOCKS5 w `proxies.txt`! Dodaj przynajmniej jedno proxy w formacie `ip:port` lub `ip:port:login:haslo`.'
-    );
-    return;
-  }
-
+  const usedNames = new Set([ownerNickLower]);
   const botsList = [];
+
   for (let i = 0; i < ilosc; i++) {
-    const proxy = proxies[i % proxies.length];
-    const botName = generateBotName(nick, i);
+    const botName = generateBotName(nick, i, usedNames);
     const bot = createMineflayerBot({
       username: botName,
       host,
-      port,
-      proxy
+      port
     });
-    botsList.push({ bot, name: botName, proxy });
+    botsList.push({ bot, name: botName });
   }
 
   sessionsByOwner.set(ownerNickLower, {
@@ -398,7 +336,7 @@ discordClient.on('interactionCreate', async (interaction) => {
   });
 
   await interaction.editReply(
-    `Uruchomiono **${ilosc}** botów dla gracza **${nick}** na serwerze \`${host}:${port}\` (wersja **1.21.4**, proxy SOCKS5 z \`proxies.txt\`).`
+    `Uruchomiono **${ilosc}** botów dla gracza **${nick}** na serwerze \`${host}:${port}\` (wersja **1.21.4**, bez proxy, nicki nadane automatycznie).`
   );
 });
 
