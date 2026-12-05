@@ -14,7 +14,6 @@ const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const SERVER_PORT = Number(process.env.PORT || process.env.WS_PORT || 8080);
 const WS_AUTH_TOKEN = process.env.WS_AUTH_TOKEN;
-const DEFAULT_MC_SERVER = (process.env.DEFAULT_MC_SERVER || '').trim();
 
 if (!DISCORD_TOKEN || !CLIENT_ID || !WS_AUTH_TOKEN) {
   console.error('BŁĄD: Uzupełnij DISCORD_TOKEN, CLIENT_ID oraz WS_AUTH_TOKEN.');
@@ -22,7 +21,6 @@ if (!DISCORD_TOKEN || !CLIENT_ID || !WS_AUTH_TOKEN) {
 }
 
 const sessionsByOwner = new Map();
-const clientServerByNick = new Map();
 
 function parseServerAddress(input) {
   const trimmed = input.trim();
@@ -200,9 +198,6 @@ wss.on('connection', (ws) => {
       if (msg.type === 'auth' && msg.token === WS_AUTH_TOKEN && typeof msg.nick === 'string' && msg.nick.trim()) {
         ws.authenticated = true;
         ws.ownerNickLower = msg.nick.trim().toLowerCase();
-        if (typeof msg.server === 'string' && msg.server.trim()) {
-          clientServerByNick.set(ws.ownerNickLower, msg.server.trim());
-        }
         ws.send(JSON.stringify({ type: 'auth_ok', nick: msg.nick.trim() }));
         console.log(`[WS] Uwierzytelniono moda dla gracza: ${msg.nick.trim()}`);
       } else {
@@ -214,9 +209,7 @@ wss.on('connection', (ws) => {
 
     if (!ws.ownerNickLower) return;
 
-    if (msg.type === 'server_info' && typeof msg.server === 'string' && msg.server.trim()) {
-      clientServerByNick.set(ws.ownerNickLower, msg.server.trim());
-    } else if (msg.type === 'move' && msg.payload) {
+    if (msg.type === 'move' && msg.payload) {
       forwardMovementToBots(ws.ownerNickLower, msg.payload);
     } else if (msg.type === 'stop_move') {
       stopMovementForBots(ws.ownerNickLower);
@@ -263,8 +256,8 @@ const commands = [
     .addStringOption((opt) =>
       opt
         .setName('serwer')
-        .setDescription('Opcjonalny adres serwera MC (jeśli puste, użyje domyślnego / z moda)')
-        .setRequired(false)
+        .setDescription('Adres IP lub domena serwera MC (np. 123.45.67.89:25565)')
+        .setRequired(true)
     )
     .toJSON()
 ];
@@ -290,7 +283,7 @@ discordClient.on('interactionCreate', async (interaction) => {
 
   const nick = interaction.options.getString('nick', true).trim();
   const ilosc = interaction.options.getInteger('ilosc', true);
-  const serwerOption = interaction.options.getString('serwer', false);
+  const serwerRaw = interaction.options.getString('serwer', true).trim();
 
   if (!/^[a-zA-Z0-9_]{3,16}$/.test(nick)) {
     await interaction.reply({
@@ -303,16 +296,6 @@ discordClient.on('interactionCreate', async (interaction) => {
   await interaction.deferReply({ ephemeral: false });
 
   const ownerNickLower = nick.toLowerCase();
-  const autoServerFromClient = clientServerByNick.get(ownerNickLower);
-  const serwerRaw = (serwerOption && serwerOption.trim()) || DEFAULT_MC_SERVER || autoServerFromClient || '';
-
-  if (!serwerRaw) {
-    await interaction.editReply(
-      'Nie podano adresu serwera, a w środowisku nie ustawiono `DEFAULT_MC_SERVER` ani nie wykryto serwera z połączonego moda. Podaj `serwer:` lub ustaw `DEFAULT_MC_SERVER`.'
-    );
-    return;
-  }
-
   stopSession(ownerNickLower);
 
   const { host, port } = parseServerAddress(serwerRaw);
